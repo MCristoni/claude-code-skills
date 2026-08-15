@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: {{DB_NAME}}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      # Bind mount visível em disco (fora do repositório) — pasta irmã, nunca dentro de {{PROJECT_SLUG}}/
+      - ../../{{PROJECT_SLUG}}DbData:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    # Descomentar pra puxar a imagem publicada pelo CI em vez de buildar local:
+    # image: ghcr.io/{{GH_OWNER}}/{{PROJECT_SLUG}}:latest
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: {{APP_PORT}}
+      DATABASE_URL: postgres://postgres:postgres@db:5432/{{DB_NAME}}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:{{APP_PORT}}}
+    ports:
+      - "{{APP_PORT}}:{{APP_PORT}}"
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"

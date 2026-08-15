@@ -1,0 +1,67 @@
+# Compose pra instalar via TrueNAS SCALE > Apps > Discover Apps > Custom App
+# (menu de 3 pontinhos) > Install via YAML > cole isso no campo "Custom Config".
+#
+# O instalador de YAML do TrueNAS não tem um painel separado de variáveis de
+# ambiente como o Portainer — substitua os placeholders CHANGE_ME_* abaixo
+# pelos valores reais ANTES de colar.
+#
+# ATENÇÃO: ao reabrir o Custom App pra editar, o TrueNAS mostra qualquer
+# valor que pareça segredo como "sk_test_••••••••" (pontinhos), mesmo que o
+# valor real seja outro. Ao editar QUALQUER coisa, redigite/recole o valor
+# INTEIRO de todas as variáveis sensíveis daquela seção antes de salvar — não
+# confie visualmente nos pontinhos. Depois de salvar, confirme via SSH:
+#   sudo docker exec ix-app-{{PROJECT_SLUG}}-app-1 printenv <VAR>
+#
+# ATENÇÃO 2: o volume do Postgres abaixo deve ficar FORA de qualquer pasta
+# sincronizada/mapeada localmente pro repositório — pasta irmã dedicada
+# (ex.: "{{PROJECT_SLUG}}-db-data"), nunca dentro da pasta do app. Isso evita
+# que uma limpeza/exclusão feita durante desenvolvimento local apague o banco
+# de produção sem querer (já aconteceu de verdade no Salão Vi).
+#
+# Puxa a imagem já publicada pelo GitHub Actions em ghcr.io e inclui um
+# Watchtower escopado só neste container, pra atualizar sozinho sempre que
+# sair uma imagem nova (git push -> Action builda -> Watchtower detecta e
+# recria o container "app").
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: {{DB_NAME}}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: CHANGE_ME_STRONG_PASSWORD
+    volumes:
+      - "/mnt/CHANGE_ME_POOL/Projects/{{PROJECT_SLUG}}-db-data:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    image: ghcr.io/{{GH_OWNER}}/{{PROJECT_SLUG}}:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: {{APP_PORT}}
+      DATABASE_URL: postgres://postgres:CHANGE_ME_STRONG_PASSWORD@db:5432/{{DB_NAME}}
+      CORS_ORIGIN: https://{{DOMAIN}}
+    ports:
+      - "{{APP_PORT}}:{{APP_PORT}}"
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+
+  # Como o pacote no GHCR fica privado, o Watchtower precisa da mesma
+  # credencial que o `docker login` do host já gerou em
+  # /root/.docker/config.json — é assim que o Watchtower autentica de
+  # verdade (não existe variável de ambiente genérica REPO_USER/REPO_PASS).
+  watchtower:
+    image: containrrr/watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /root/.docker/config.json:/config.json:ro
+    command: --label-enable --interval 60
